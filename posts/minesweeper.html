@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title> Minesweeper </title>
+    <link rel="stylesheet" href="/style.css">
+    <script defer src="/navbar.js"></script>
+</head>
+
+<body>
+    <header>
+        <nav-bar></nav-bar>
+    </header>
+
+    <section class="main-content">
+        <h1> Minesweeper </h1>
+
+        <div class="minesweeper">
+            <p>
+                Minesweeper clone in WebGPU. Click to reveal tiles, right-click
+                to flag mines.
+            </p>
+
+            <select id="difficulty">
+                <option value="easy">Easy</option>
+                <option value="medium" selected>Medium</option>
+                <option value="hard">Hard</option>
+            </select>
+
+            <canvas id="minesweeperCanvas"
+                data-sprites="/assets/minesweeper-sprites.png"
+                style="border:1px solid #000000;">
+            </canvas>
+
+            <script type="module" src="/scripts/minesweeper.js"></script>
+        </div>
+    </section>
+
+</body>
+
+</html>

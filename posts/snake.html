@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title> Snake </title>
+    <link rel="stylesheet" href="/style.css">
+    <script defer src="/navbar.js"></script>
+</head>
+
+<body>
+    <header>
+        <nav-bar></nav-bar>
+    </header>
+
+    <section class="main-content">
+        <h1> Snake </h1>
+
+        <div class="snake">
+            <p>
+                A GPU-driven Snake in WebGPU. Press space to start and pause. Use WASD or the arrow keys to move.
+            </p>
+
+            <canvas id="gpu-canvas" width="960" height="640" style="border:1px solid #000000;"></canvas>
+            <p id="gpu-status">Loading…</p>
+
+            <script type="module" src="/scripts/snake.js"></script>
+        </div>
+    </section>
+
+</body>
+
+</html>
