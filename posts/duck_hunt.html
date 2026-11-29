@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title> Duck Hunt </title>
+    <link rel="stylesheet" href="/style.css">
+    <script defer src="/navbar.js"></script>
+    <script src="/scripts/webgl_utils.js"></script>
+</head>
+
+<body>
+    <header>
+        <nav-bar></nav-bar>
+    </header>
+
+    <section class="main-content">
+        <h1> Duck Hunt </h1>
+
+        <div class="duck-hunt">
+            <p>
+                Duck Hunt, rendered by ray marching in a fragment shader. Click to shoot.
+            </p>
+
+            <p>
+                The fragment shader recieves the camera position, up, forward, right vectors
+                and focal length as uniforms. Another uniform indicates if this frame, we
+                should march an additional ray to check for intersection with a "duck".
+                Ducks are just rendered as spheres as is.
+            </p>
+
+            <p>
+                Future work includes doing some more intense shader art for the ducks, for
+                the world, changing said art per level, making the ducks interact with the
+                world, adding camera effects on impact, moving the camera position, more UI
+                for things like remaining shots. To name a few :)
+            </p>
+
+            <!-- The HUD text is plain DOM, positioned over the UI strip. pointer-events: none
+                 keeps clicks going to the canvas. -->
+            <div style="position:relative; width:fit-content;">
+                <canvas id="duckHuntCanvas" width="960" height="640" style="display:block; border:1px solid #000000;"></canvas>
+                <div id="hudLevel" style="position:absolute; color:#fff; font:bold 24px sans-serif; pointer-events:none;"></div>
+                <div id="hudDucks" style="position:absolute; color:#fff; font:bold 24px sans-serif; pointer-events:none;"></div>
+            </div>
+            <div id="fps">-- fps</div>
+
+            <script type="module" src="/scripts/duck_hunt.js"></script>
+        </div>
+    </section>
+
+</body>
+
+</html>

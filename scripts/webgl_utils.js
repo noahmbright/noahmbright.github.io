@@ -20,8 +20,31 @@ function create_shader(gl, type, source) {
         return shader;
     }
 
-    console.log(gl.getShaderInfoLog(shader));
+    const log = gl.getShaderInfoLog(shader);
+    console.error(format_shader_errors(source, log));
     gl.deleteShader(shader);
+}
+
+// The driver's line numbers index into the final concatenated string, which
+// doesn't match any source file. Echo the offending lines (with context) so
+// the error is readable without counting.
+function format_shader_errors(source, log) {
+    const lines = source.split("\n");
+    const out = ["Shader compile failed:\n" + log];
+    const seen = new Set();
+    for (const match of log.matchAll(/ERROR:\s*\d+:(\d+):/g)) {
+        const error_line = parseInt(match[1], 10);
+        if (seen.has(error_line)) continue;
+        seen.add(error_line);
+        const first = Math.max(1, error_line - 2);
+        const last = Math.min(lines.length, error_line + 1);
+        out.push(`--- around line ${error_line} ---`);
+        for (let n = first; n <= last; n++) {
+            const marker = n === error_line ? ">>" : "  ";
+            out.push(`${marker} ${String(n).padStart(4)} | ${lines[n - 1]}`);
+        }
+    }
+    return out.join("\n");
 }
 
 function create_program(gl, vertex_shader, fragment_shader) {
@@ -45,6 +68,131 @@ function create_and_link_shaders(gl, vertex_shader_source, fragment_shader_sourc
     return program;
 }
 
+////////////////////////////////////////////////////////////////////////////////
+// Shaders with uniform locations
+// Like GLShader in gl_game/lib/renderer.h: a program plus its uniform
+// locations, looked up once at creation.
+//
+// shader = { program, uniforms: { iResolution: location, iTime: location, ... } }
+//
+// The locations for everything in shadertoy_uniforms_source are filled in up
+// front. A uniform the shader doesn't use is optimized out by the compiler and
+// has a null location, and setting a null location is a silent no-op, so a
+// shader only pays for the inputs it reads.
+//
+// Every setter calls gl.useProgram first, because a uniform call applies to
+// whichever program is current and forgetting that is an easy bug.
+////////////////////////////////////////////////////////////////////////////////
+
+const shadertoy_uniform_names = [
+    "iResolution", "iTime", "iTimeDelta", "iFrame", "iMouse", "iDate",
+    "iChannelResolution", "iChannel0", "iChannel1", "iChannel2", "iChannel3",
+];
+
+// Returns null if the shaders fail to compile or link; the log has the reason.
+function make_gl_shader(gl, vertex_source, fragment_source) {
+    const program = create_and_link_shaders(gl, vertex_source, fragment_source);
+    if (!program) {
+        console.log("make_gl_shader(): shader failed to compile or link");
+        return null;
+    }
+
+    const uniforms = {};
+    for (const name of shadertoy_uniform_names) {
+        uniforms[name] = gl.getUniformLocation(program, name);
+    }
+    return { program, uniforms };
+}
+
+// Location of any uniform by name, looked up on first use and cached.
+// For the shader's own uniforms, like u_strength.
+function gl_shader_uniform(gl, shader, name) {
+    if (!(name in shader.uniforms)) {
+        shader.uniforms[name] = gl.getUniformLocation(shader.program, name);
+    }
+    return shader.uniforms[name];
+}
+
+// Size of the render target in pixels. The z component is the pixel aspect ratio.
+function set_shader_resolution(gl, shader, width, height) {
+    gl.useProgram(shader.program);
+    gl.uniform3f(shader.uniforms.iResolution, width, height, 1.0);
+}
+
+function set_shader_time(gl, shader, seconds) {
+    gl.useProgram(shader.program);
+    gl.uniform1f(shader.uniforms.iTime, seconds);
+}
+
+function set_shader_time_delta(gl, shader, seconds) {
+    gl.useProgram(shader.program);
+    gl.uniform1f(shader.uniforms.iTimeDelta, seconds);
+}
+
+function set_shader_frame(gl, shader, frame) {
+    gl.useProgram(shader.program);
+    gl.uniform1i(shader.uniforms.iFrame, frame);
+}
+
+// xy: current mouse position in pixels. zw: where the last click happened.
+function set_shader_mouse(gl, shader, x, y, click_x, click_y) {
+    gl.useProgram(shader.program);
+    gl.uniform4f(shader.uniforms.iMouse, x, y, click_x, click_y);
+}
+
+// year, month, day, and seconds since midnight.
+function set_shader_date(gl, shader, year, month, day, seconds) {
+    gl.useProgram(shader.program);
+    gl.uniform4f(shader.uniforms.iDate, year, month, day, seconds);
+}
+
+// Size in pixels of the texture bound to channel i (0 to 3).
+function set_shader_channel_resolution(gl, shader, i, width, height) {
+    gl.useProgram(shader.program);
+    gl.uniform3f(gl_shader_uniform(gl, shader, `iChannelResolution[${i}]`), width, height, 1.0);
+}
+
+// Binds a WebGL texture to texture unit i and points iChannel{i} at it.
+function bind_shader_channel(gl, shader, i, texture) {
+    gl.useProgram(shader.program);
+    gl.activeTexture(gl.TEXTURE0 + i);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.uniform1i(shader.uniforms[`iChannel${i}`], i);
+}
+
+// For a shader's own uniforms, like set_shader_uniform_f32(gl, shader, "u_strength", 0.5).
+function set_shader_uniform_f32(gl, shader, name, value) {
+    gl.useProgram(shader.program);
+    gl.uniform1f(gl_shader_uniform(gl, shader, name), value);
+}
+
+function set_shader_uniform_i32(gl, shader, name, value) {
+    gl.useProgram(shader.program);
+    gl.uniform1i(gl_shader_uniform(gl, shader, name), value);
+}
+
+function set_shader_uniform_vec2(gl, shader, name, x, y) {
+    gl.useProgram(shader.program);
+    gl.uniform2f(gl_shader_uniform(gl, shader, name), x, y);
+}
+
+function set_shader_uniform_vec3(gl, shader, name, x, y, z) {
+    gl.useProgram(shader.program);
+    gl.uniform3f(gl_shader_uniform(gl, shader, name), x, y, z);
+}
+
+function set_shader_uniform_vec4(gl, shader, name, x, y, z, w) {
+    gl.useProgram(shader.program);
+    gl.uniform4f(gl_shader_uniform(gl, shader, name), x, y, z, w);
+}
+
+// Uploads a whole `uniform vec4 name[N]` at once. data is a Float32Array of
+// 4 * N floats, tightly packed, with no padding between elements.
+function set_shader_uniform_vec4_array(gl, shader, name, data) {
+    gl.useProgram(shader.program);
+    gl.uniform4fv(gl_shader_uniform(gl, shader, name), data);
+}
+
 function create_texture(gl) {
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -55,6 +203,165 @@ function create_texture(gl) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
 
     return texture;
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// Render targets
+// A framebuffer with a color texture attached. Draw into it, then sample
+// rt.color_texture in a later pass. Same shape as GLRenderTarget in
+// gl_game/lib/renderer.cpp, minus depth (add it when a scene needs it).
+//
+// Framebuffers need to be complete:
+//   at least one color attachment, and every attachment has storage reserved.
+//
+// rt = {
+//     fbo,
+//     color_texture: { tex, width, height },
+//     clear_r, clear_g, clear_b, clear_a,
+// }
+////////////////////////////////////////////////////////////////////////////////
+
+// Storage is RGBA8, which is renderable in WebGL2 without any extension.
+// Filtering is NEAREST so a low resolution target upscales to crisp pixels.
+function make_gl_render_target(gl, width, height) {
+    const tex = create_texture(gl);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+        console.log("make_gl_render_target(): framebuffer is incomplete");
+    }
+
+    // Leave the canvas bound, so creating a target never changes where later draws go.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    return {
+        fbo,
+        color_texture: { tex, width, height },
+        clear_r: 0.0, clear_g: 0.0, clear_b: 0.0, clear_a: 1.0,
+    };
+}
+
+function set_gl_render_target_clear_color(rt, r, g, b, a) {
+    rt.clear_r = r;
+    rt.clear_g = g;
+    rt.clear_b = b;
+    rt.clear_a = a;
+}
+
+// Also sets the viewport to the target's size, so the pass renders at the
+// target's resolution and not the canvas's.
+function bind_gl_render_target(gl, rt) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, rt.fbo);
+    gl.viewport(0, 0, rt.color_texture.width, rt.color_texture.height);
+}
+
+function bind_and_clear_gl_render_target(gl, rt) {
+    bind_gl_render_target(gl, rt);
+    gl.clearColor(rt.clear_r, rt.clear_g, rt.clear_b, rt.clear_a);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+}
+
+// Rendering to the canvas is framebuffer null. Pass the canvas size, since the
+// viewport was last set to a render target's size.
+function bind_default_gl_framebuffer(gl, width, height) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, width, height);
+}
+
+function destroy_gl_render_target(gl, rt) {
+    gl.deleteFramebuffer(rt.fbo);
+    gl.deleteTexture(rt.color_texture.tex);
+}
+
+// Returns a new target. Keep the clear color by copying it across.
+function resize_gl_render_target(gl, rt, width, height) {
+    destroy_gl_render_target(gl, rt);
+    const resized = make_gl_render_target(gl, width, height);
+    set_gl_render_target_clear_color(resized, rt.clear_r, rt.clear_g, rt.clear_b, rt.clear_a);
+    return resized;
+}
+
+// Reads one pixel back from the target's color texture as [r, g, b, a] bytes.
+// x and y are in pixels with the origin at the bottom-left, like gl_FragCoord.
+// This waits for the GPU to finish, so use it for rare events like a click,
+// not once per frame.
+function read_gl_render_target_pixel(gl, rt, x, y) {
+    const pixel = new Uint8Array(4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, rt.fbo);
+    gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    return pixel;
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// Post processing chain
+// Same scheme as Renderer::rts / apply_post_proc_to_fullscreen_quad in
+// gl_game/src/platformer/main.cpp. Two render targets take turns:
+//
+//   begin_gl_post_chain(gl, chain)     bind target 0 and clear it
+//   ...draw the scene...               the scene lands in rts[current]
+//   apply_gl_post_pass(gl, chain, p)   sample rts[current], write the other
+//   apply_gl_post_pass(gl, chain, q)   and so on, as many effects as wanted
+//   gl_post_chain_result(chain)        the texture holding the final image
+//
+// A pass's shader is made with make_gl_shader from a fragment shader on
+// full_screen_triangle_vertex_shader_source. It reads the previous image from
+// iChannel0 (so it should include shadertoy_uniforms_source) and iResolution is
+// set to the target's size. Set any other uniforms before the call, for example
+// set_shader_uniform_f32(gl, shader, "u_strength", 0.5).
+// The chain only decides where each pass reads from and writes to, so skipping
+// an effect is just not calling its pass.
+//
+// chain = { rts: [rt, rt], current }
+////////////////////////////////////////////////////////////////////////////////
+
+function make_gl_post_chain(gl, width, height) {
+    return {
+        rts: [
+            make_gl_render_target(gl, width, height),
+            make_gl_render_target(gl, width, height),
+        ],
+        current: 0,
+    };
+}
+
+function begin_gl_post_chain(gl, chain) {
+    chain.current = 0;
+    // Nothing bound for sampling, so the target being drawn into is never
+    // also bound as a texture. Reading and writing one texture in a single
+    // draw is a feedback loop and WebGL rejects it.
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    bind_and_clear_gl_render_target(gl, chain.rts[0]);
+}
+
+// Sample the target the chain is currently on, flip to the other one, and
+// draw one fullscreen triangle into it.
+function apply_gl_post_pass(gl, chain, shader) {
+    const source = chain.rts[chain.current];
+    chain.current ^= 1;
+    const destination = chain.rts[chain.current];
+
+    bind_and_clear_gl_render_target(gl, destination);
+
+    set_shader_resolution(gl, shader, destination.color_texture.width, destination.color_texture.height);
+    bind_shader_channel(gl, shader, 0, source.color_texture.tex);
+
+    // The triangle comes from gl_VertexID, so no vertex attributes are needed.
+    gl.bindVertexArray(null);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+function gl_post_chain_result(chain) {
+    return chain.rts[chain.current].color_texture;
+}
+
+function destroy_gl_post_chain(gl, chain) {
+    destroy_gl_render_target(gl, chain.rts[0]);
+    destroy_gl_render_target(gl, chain.rts[1]);
 }
 
 // https://stackoverflow.com/questions/2588875/whats-the-best-way-to-draw-a-fullscreen-quad-in-opengl-3-2
@@ -80,6 +387,68 @@ const full_screen_triangle_vertex_shader_source = `#version 300 es
 
         gl_Position = vec4(vertices[gl_VertexID],0,1);
         tex_coords = 0.5 * gl_Position.xy + vec2(0.5);
+    }
+`
+
+// The uniforms Shadertoy provides to every fragment shader. Include this
+// inside a fragment shader's template string, after the #version and
+// precision lines:
+//
+//   `#version 300 es
+//    precision highp float;
+//    ${shadertoy_uniforms_source}
+//    in vec2 tex_coords;
+//    out vec4 frag_color;
+//    void main() { ... }`
+//
+// Precision is written explicitly so the same uniform declared in the vertex
+// shader and the fragment shader always agrees, which the linker requires.
+// Unused uniforms are optimized out, so declaring them all costs nothing.
+const shadertoy_uniforms_source = `
+    uniform highp vec3 iResolution;           // viewport resolution in pixels (z is pixel aspect, usually 1.0)
+    uniform highp float iTime;                // seconds since start
+    uniform highp float iTimeDelta;           // seconds since the last frame
+    uniform highp int iFrame;                 // frame counter
+    uniform highp vec4 iMouse;                // xy: current mouse pixel, zw: click pixel
+    uniform highp vec4 iDate;                 // year, month, day, seconds since midnight
+    uniform highp vec3 iChannelResolution[4]; // channel texture sizes in pixels
+    uniform highp sampler2D iChannel0;
+    uniform highp sampler2D iChannel1;
+    uniform highp sampler2D iChannel2;
+    uniform highp sampler2D iChannel3;
+`
+
+// Draws quads from pixel positions. Pair it with a fragment shader that
+// includes shadertoy_uniforms_source, and set iResolution to the size of the
+// render target in pixels.
+//
+// Per vertex, the caller supplies:
+//   location 0: a_pos, in pixels, origin top-left, y down
+//   location 1: a_tex_coords, passed straight through to the fragment shader
+//
+// The locations are fixed in the shader, so no getAttribLocation is needed:
+//   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0);
+//   gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
+//
+// This is the one place pixels turn into clip space. The y flip is here too:
+// pixels count down from the top, clip space counts up from the bottom.
+const quad_vertex_shader_source = `#version 300 es
+    precision highp float;
+
+    uniform highp vec3 iResolution;
+
+    layout(location = 0) in vec2 a_pos;
+    layout(location = 1) in vec2 a_tex_coords;
+
+    out vec2 tex_coords;
+
+    void main(){
+        gl_Position = vec4(
+            a_pos.x / iResolution.x * 2.0 - 1.0,
+            1.0 - a_pos.y / iResolution.y * 2.0,
+            0.0,
+            1.0);
+        tex_coords = a_tex_coords;
     }
 `
 
@@ -631,5 +1000,14 @@ const double_precision_functions = `
         vec2 prod = two_product(a.x, b.x);
         prod.y += a.x * b.y + a.y * b.x;
         return double_normalize(prod);
+    }
+`
+
+const sdf_sphere = `
+    float sdf_sphere(vec3 p, vec3 center, float r, out vec3 normal) {
+        vec3 diff = p - center;
+        float sd = length(diff) - r;
+        normal = normalize(diff);
+        return sd;
     }
 `
